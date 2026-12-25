@@ -1,76 +1,64 @@
-# Text-guided Image Editing (CLIP + SAM + Stable Diffusion Inpainting)
+# Text-Guided Image Editing (CLIP + SAM + Stable Diffusion Inpainting)
 
-- **CLIP**：图文语义对齐 + 网格级（patch-level）相似度定位目标点
-- **SAM**：用定位点作为 prompt 自动分割目标区域
-- **Stable Diffusion Inpainting**：仅在 mask 区域根据文本提示重绘
-- **CLIP score**：评估生成图像与文本的一致性（余弦相似度）
+A training-free, text-guided local image editing pipeline that combines **CLIP** patch-level semantic localization, **Segment Anything Model (SAM)** automatic mask generation, and **Stable Diffusion Inpainting** for targeted region synthesis, evaluated with **CLIPScore**.
 
-## 目录结构
+基于 **CLIP + SAM + Stable Diffusion Inpainting** 的零样本（Training-free）文本引导局部图像编辑流程，实现“文本语义定位 → 自动分割 Mask → 局部区域重绘 → CLIPScore 一致性评估”的完整闭环。
 
-```
-project/
-├── main.py
+## Pipeline Architecture
+
+![Pipeline Architecture](assets/framework.png)
+
+## Qualitative Results
+
+![Qualitative Results](assets/demo_results.png)
+
+## Method Overview
+
+1. **CLIP 语义定位**：计算文本提示与图像网格（patch-level）特征的图文相似度，定位目标区域坐标 `(x, y)`。
+2. **SAM 自动分割**：以 CLIP 定位点作为 point prompt，生成目标区域的二值分割 Mask。
+3. **Stable Diffusion Inpainting 局部重绘**：仅在 Mask 覆盖区域内按照文本提示进行条件生成，保持背景与非目标区域不变。
+4. **CLIPScore 评估**：计算编辑结果与目标文本提示之间的余弦相似度，量化编辑效果。
+
+## Project Structure
+
+```text
+text-guided-image-editing/
+├── assets/
+│   ├── framework.png          # 方法架构图
+│   └── demo_results.png       # 局部编辑效果对比图
 ├── models/
-│   ├── clip_utils.py
-│   ├── sam_utils.py
-│   └── diffusion_utils.py
+│   ├── clip_utils.py          # CLIP 加载与 patch-level 相似度定位
+│   ├── sam_utils.py           # SAM predictor 加载与点提示分割
+│   └── diffusion_utils.py     # Stable Diffusion Inpainting 推理封装
 ├── utils/
-│   ├── image_utils.py
-│   └── eval_utils.py
-├── requirements.txt
+│   ├── image_utils.py         # 图像与 Mask 读写工具
+│   └── eval_utils.py          # CLIPScore 评估工具
+├── main.py                    # 主入口脚本
+├── requirements.txt           # Python 依赖清单
 └── README.md
 ```
 
-## 环境安装
+## Installation
 
-建议新建虚拟环境后安装：
+建议创建独立的 Python 虚拟环境后安装依赖：
 
 ```bash
-conda activate med
+conda create -n image-edit python=3.10 -y
+conda activate image-edit
 pip install -r requirements.txt
 ```
 
+## Model Preparation
 
-## 模型下载与路径说明
+本项目使用 3 个预训练模型，其中 CLIP 与 Stable Diffusion 默认通过 Hugging Face 自动下载并缓存（Linux 默认目录 `~/.cache/huggingface/hub`），SAM 需要手动下载权重文件并通过 `--sam_ckpt` 指定本地路径：
 
-本项目使用 3 个预训练模型（CLIP / SAM / Stable Diffusion Inpainting）。其中：
+| 模型 | 默认 ID / 权重 | 说明 |
+| :--- | :--- | :--- |
+| **CLIP** | `openai/clip-vit-base-patch32` | [Hugging Face](https://huggingface.co/openai/clip-vit-base-patch32)，离线使用可通过 `--clip_model` 指定本地目录 |
+| **SAM (`vit_b`)** | `sam_vit_b_01ec64.pth` | 从 [segment-anything](https://github.com/facebookresearch/segment-anything) 下载，通过 `--sam_ckpt` 指定路径（必需） |
+| **SD Inpainting** | `runwayml/stable-diffusion-inpainting` | [Hugging Face](https://huggingface.co/runwayml/stable-diffusion-inpainting)，离线使用可通过 `--sd_model` 指定本地目录 |
 
-- CLIP 与 Stable Diffusion 默认通过 Hugging Face 自动下载并缓存；
-- SAM 需要手动下载 checkpoint 并通过 `--sam_ckpt` 指定本地路径。
-
-下面给出官方/常用下载入口与本地路径说明。
-
-### CLIP (openai/clip-vit-base-patch32)
-
-- Hugging Face 模型页：
-  - https://huggingface.co/openai/clip-vit-base-patch32
-- 自动下载缓存路径（默认）：
-  - Linux: `~/.cache/huggingface/hub`
-- 离线/本地使用：
-  - 可将模型手动下载到本地目录，并通过 `--clip_model /path/to/clip-vit-base-patch32` 指向该目录。
-
-### SAM 权重下载（必需）
-
-本项目使用官方 SAM `vit_b`，需要你提供本地 checkpoint 路径（`--sam_ckpt`）。
-
-你可以从官方发布页面下载 `sam_vit_b_01ec64.pth`，或使用你已经下载到本地的 checkpoint。
-
-- 官方仓库下载地址（Release / checkpoint）：
-  - https://github.com/facebookresearch/segment-anything
-- 推荐文件名：`sam_vit_b_01ec64.pth`
-- 使用方式：
-  - 运行时通过 `--sam_ckpt /path/to/sam_vit_b_01ec64.pth` 指定本地路径
-
-### Stable Diffusion Inpainting (runwayml/stable-diffusion-inpainting)
-
-- Hugging Face 模型页：
-  - https://huggingface.co/runwayml/stable-diffusion-inpainting
-- 自动下载缓存路径（默认）：
-  - Linux: `~/.cache/huggingface/hub`
-- 离线/本地使用：
-  - 可将模型手动下载到本地目录，并通过 `--sd_model /path/to/stable-diffusion-inpainting` 指向该目录。
-
-## 运行示例
+## Quick Start
 
 ```bash
 python main.py \
@@ -83,14 +71,13 @@ python main.py \
   --seed 42
 ```
 
-运行后会在 `--output_dir` 下保存：
+### Outputs
 
-- `original.png`：原图
-- `sam_mask.png`：SAM 分割 mask（白色区域为重绘区域）
-- `edited.png`：局部重绘后的结果
+运行完成后，会在 `--output_dir` 目录下保存：
+- `original.png`：原始输入图像
+- `sam_mask.png`：SAM 生成的分割掩码（白色区域为重绘区域）
+- `edited.png`：文本引导局部重绘结果
 
-并在终端打印：
-
-- CLIP 定位点坐标 `(x, y)`
-- CLIP score（生成图像 vs 文本）
-
+并在终端输出：
+- CLIP 定位目标点坐标 `(x, y)`
+- 编辑图像与目标文本的 `CLIPScore`
